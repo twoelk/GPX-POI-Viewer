@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="UTF-8">
+    <title>Lokale POI-Karte (aus lokalen gpx Dateien)</title>
+	// aus map2026_v03 entwickelt
+	<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css"
+        integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY="
+        crossorigin="anonymous" />
+
+    <style>
+        body { margin: 0; padding: 0; font-family: sans-serif; }
+        #toolbar {
+            padding: 10px 15px;
+            background: #2c3e50;
+            color: #fff;
+            display: flex;
+            align-items: center;
+            gap: 15px;
+        }
+        #map { height: calc(100vh - 48px); width: 100%; }
+        .legend-dot {
+            display: inline-block;
+            width: 11px;
+            height: 11px;
+            border-radius: 50%;
+            margin-right: 6px;
+            border: 1px solid #333;
+        }
+    </style>
+</head>
+<body>
+
+<div id="toolbar">
+    <label for="gpxInput"><strong>GPX-Sammlungen laden:</strong></label>
+    <input type="file" id="gpxInput" accept=".gpx" multiple />
+    <span style="font-size: 0.85em; opacity: 0.85;">(Mehrere Dateien w&auml;hlbar - Ebenen rechts umschaltbar)</span>
+</div>
+
+<div id="map"></div>
+<script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"
+          integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="
+          crossorigin="anonymous"></script>
+<script>
+    // Karte initialisieren
+    const map = L.map('map').setView([51.1657, 10.4515], 6);
+
+    // Externe Basiskarten & Zusatz-Layer (hier eigene WMS/Tile-Layer ergänzen)
+    const osmStandard = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        attribution: '&copy; OpenStreetMap-Mitwirkende'
+    })
+
+
+    // Deutsche OSM Version
+    const osmDE = L.tileLayer('https://{s}.tile.openstreetmap.de/{z}/{x}/{y}.png', {
+        attribution: '&copy; OpenStreetMap-Mitwirkende'
+    }).addTo(map);
+
+
+    // OpenTopoMap
+    const openTopoMap = L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', {
+        maxZoom: 17,
+        attribution: 'Kartendaten: &copy; OpenStreetMap-Mitwirkende, SRTM | Kartendarstellung: &copy; OpenTopoMap (CC-BY-SA)'
+    })
+
+    // Sehr helle, ruhige Karte – ideal, damit bunte POI-Marker herausstechen:
+    const cartoLight = L.tileLayer('https://{s}://{z}/{x}/{y}{r}.png', {
+       attribution: '&copy; OpenStreetMap-Mitwirkende &copy; CARTO',
+    subdomains: 'abcd',
+       maxZoom: 20
+    })
+
+
+    const baseMaps = {
+        "OpenStreetMap": osmStandard,
+        "OSM-DE": osmDE,
+        "OpenTopoMap": openTopoMap,
+        "Carto Light": cartoLight
+    };
+
+    // Layer-Control oben rechts (Ebenen bleiben dauerhaft aufgeklappt)
+    const layerControl = L.control.layers(baseMaps, {}, { collapsed: false }).addTo(map);
+
+    // Farbpalette für die verschiedenen GPX-Dateien
+    const palette = ['#e6194b', '#3cb44b', '#4363d8', '#f58231', '#911eb4', '#008080', '#f032e6'];
+    let colorIdx = 0;
+    const totalBounds = L.latLngBounds();
+
+    // Interner, plugin-freier GPX-Parser für Wegpunkte (<wpt>) und Tracks (<trkpt>)
+    function createLayerFromGpxXml(xmlString, layerName, color) {
+        const parser = new DOMParser();
+        const xmlDoc = parser.parseFromString(xmlString, "application/xml");
+        const layerGroup = L.featureGroup();
+
+        // Alle Wegpunkte (<wpt>) auslesen (für POI Sammlungen)
+        const waypoints = xmlDoc.querySelectorAll('wpt');
+        waypoints.forEach(wpt => {
+            const lat = parseFloat(wpt.getAttribute('lat'));
+            const lon = parseFloat(wpt.getAttribute('lon'));
+            if (isNaN(lat) || isNaN(lon)) return;
+
+            const name = wpt.querySelector('name')?.textContent || 'Unbenannter Punkt';
+            const desc = wpt.querySelector('desc')?.textContent || wpt.querySelector('cmt')?.textContent || '';
+
+            const marker = L.circleMarker([lat, lon], {
+                radius: 7,
+                fillColor: color,
+                color: '#ffffff',
+                weight: 2,
+                opacity: 1,
+                fillOpacity: 0.9
+            });
+
+            marker.bindPopup(`<strong>${name}</strong><br><em>Kategorie: ${layerName}</em><br>${desc}`);
+            marker.addTo(layerGroup);
+        });
+
+        // Falls die GPX-Datei zusätzlich Routen/Tracks (<trkseg>) enthält, ebenfalls zeichnen
+        const trackSegments = xmlDoc.querySelectorAll('trkseg');
+        trackSegments.forEach(seg => {
+            const pts = [];
+            seg.querySelectorAll('trkpt').forEach(pt => {
+                const lat = parseFloat(pt.getAttribute('lat'));
+                const lon = parseFloat(pt.getAttribute('lon'));
+                if (!isNaN(lat) && !isNaN(lon)) pts.push([lat, lon]);
+            });
+            if (pts.length > 0) {
+                L.polyline(pts, { color: color, weight: 3 }).addTo(layerGroup);
+            }
+        });
+
+        return layerGroup;
+    }
+
+    // Manuelles Hinzufügen über Dateiauswahl (für Standardbrowser)
+    document.getElementById('gpxInput').addEventListener('change', function(e) {
+        Array.from(e.target.files).forEach(file => {
+            const reader = new FileReader();
+            const color = palette[colorIdx % palette.length];
+            colorIdx++;
+            const cleanName = file.name.replace(/\.gpx$/i, '');
+
+            reader.onload = function(evt) {
+                const gpxLayer = createLayerFromGpxXml(evt.target.result, cleanName, color);
+                gpxLayer.addTo(map);
+
+                const label = `<span class="legend-dot" style="background:${color};"></span>${cleanName}`;
+                layerControl.addOverlay(gpxLayer, label);
+
+                if (gpxLayer.getBounds().isValid()) {
+                    totalBounds.extend(gpxLayer.getBounds());
+                    map.fitBounds(totalBounds, { padding: [30, 30] });
+                }
+            };
+            reader.readAsText(file);
+        });
+    });
+</script>
+
+</body>
+</html>
