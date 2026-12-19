@@ -63,14 +63,7 @@
         attribution: 'Kartendaten: &copy; OpenStreetMap-Mitwirkende, SRTM | Kartendarstellung: &copy; OpenTopoMap (CC-BY-SA)'
     })
 
-    // Sehr helle, ruhige Karte – ideal, damit bunte POI-Marker herausstechen:
-    const cartoLight = L.tileLayer('https://{s}://{z}/{x}/{y}{r}.png', {
-       attribution: '&copy; OpenStreetMap-Mitwirkende &copy; CARTO',
-    subdomains: 'abcd',
-       maxZoom: 20
-    })
-
-
+	
     const baseMaps = {
         "OpenStreetMap": osmStandard,
         "OSM-DE": osmDE,
